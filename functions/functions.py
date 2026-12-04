@@ -29,15 +29,26 @@ async def get_assignments(pim):
 
     assignment_dict = {}
     for assignment in assignments:
-        role = assignment.role_definition.display_name
-        if isinstance(assignment.principal, Group):
-            logger.debug(
-                f"Group: {assignment.principal.display_name} is assigned to {role}"
+        if assignment.role_definition is None:
+            logger.warning(
+                f"Eligibility schedule for role id "
+                f"'{assignment.role_definition_id}' has no roleDefinition; skipping"
             )
-            members = members_by_group.get(assignment.principal.id, [])
+            continue
+        role = assignment.role_definition.display_name
+        principal = assignment.principal
+        if isinstance(principal, Group):
+            logger.debug(f"Group: {principal.display_name} is assigned to {role}")
+            members = members_by_group.get(principal.id, [])
             names = [member.display_name for member in members]
+        elif principal is not None:
+            names = [principal.display_name]
         else:
-            names = [assignment.principal.display_name]
+            logger.warning(
+                f"Eligibility schedule for role '{role}' has no resolvable "
+                f"principal (principalId: {getattr(assignment, 'principal_id', None)}); skipping"
+            )
+            continue
 
         bucket = assignment_dict.setdefault(role, [])
         for name in names:

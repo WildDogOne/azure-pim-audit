@@ -160,6 +160,25 @@ class GraphAPI:
             role_assignments.extend(result.value)
         return role_assignments
 
+    async def get_directory_object(self, object_id):
+        """Resolve one directory object by id (user, group, role definition, ...).
+
+        Best-effort fallback for ids the PIM endpoints do not return: any
+        ODataError (deleted object, missing permission, service error) returns
+        None instead of raising, so a single unresolvable reference cannot
+        abort a whole audit run. The caller decides what to show instead.
+        """
+        try:
+            return await self.graph_client.directory_objects.by_directory_object_id(
+                object_id
+            ).get()
+        except ODataError as e:
+            logger.warning(
+                f"Could not resolve directory object '{object_id}' "
+                f"(status {e.response_status_code})"
+            )
+            return None
+
     async def get_all_users(self):
         users = []
         logger.debug("Getting first page of all users")

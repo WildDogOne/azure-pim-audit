@@ -44,6 +44,13 @@ live sync, only unit tests for the diff logic (`pytest tests/`).
 > `Application.RoleEligibilitySchedule.Read.Directory`. Verify the exact scopes
 > against your tenant before relying on this list.
 
+> `Audit_EntraID.py` additionally reads `GET /directoryObjects/{id}` to name
+> role definitions that are not in the PIM catalogue (e.g. built-in role
+> templates Microsoft marks "do not use"). The current app registration can
+> read it; if that call ever comes back 403, grant `Directory.Read.All`. The
+> audit does not abort either way — the role falls back to its raw id and a
+> warning is logged.
+
 ### Azure (for the resource scripts)
 - Reader on the directories/subscriptions being enumerated (role eligibility
   + subscription listing + Resource Graph query).

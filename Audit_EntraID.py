@@ -46,6 +46,36 @@ def check_pim(user=None, role=None, pim_assignment_dict=None):
     return False
 
 
+async def resolve_role_name(role_definition_id=None, role_dict=None, graph_client=None):
+    """Display name for a role definition id, without assuming PIM knows it.
+
+    role_dict comes from roleManagement/directory/roleDefinitions, which only
+    lists PIM-managed directory roles. Active assignments can still reference
+    role templates that are not in that catalogue (Microsoft ships built-in
+    roles marked "do not use"), and those used to raise a KeyError and abort
+    the whole audit. Fall back to a directoryObjects lookup, then to the raw
+    id, so the assignment still shows up in the audit table.
+    """
+    role = role_dict.get(role_definition_id)
+    if role:
+        return role["display_name"]
+
+    logger.warning(
+        f"Role definition '{role_definition_id}' is not in the PIM role catalogue"
+    )
+    role_object = await graph_client.get_directory_object(role_definition_id)
+    display_name = getattr(role_object, "display_name", None)
+    if display_name:
+        logger.warning(
+            f"Resolved '{role_definition_id}' as "
+            f"{type(role_object).__name__}: {display_name}"
+        )
+        return display_name
+
+    logger.warning(f"Using the unresolved role id '{role_definition_id}' as role name")
+    return role_definition_id
+
+
 async def audit_assignments(
     assignments=None, role_dict=None, graph_client=None, pim_assignment_dict=None
 ):
@@ -62,17 +92,35 @@ async def audit_assignments(
         ):
             assignment_dict[user].append(role_name)
 
+    # One fallback lookup per role id, not per assignment.
+    role_names = {}
+
     for assignment in assignments:
-        role_name = role_dict[assignment.role_definition_id]["display_name"]
-        if isinstance(assignment.principal, Group):
-            logger.debug(
-                f"Resolving members of group '{assignment.principal.id}' "
-                f"(role: {role_name})"
+        role_definition_id = assignment.role_definition_id
+        if role_definition_id not in role_names:
+            role_names[role_definition_id] = await resolve_role_name(
+                role_definition_id=role_definition_id,
+                role_dict=role_dict,
+                graph_client=graph_client,
             )
-            for group_member in members_by_group.get(assignment.principal.id, []):
+        role_name = role_names[role_definition_id]
+        principal = assignment.principal
+        if isinstance(principal, Group):
+            logger.debug(
+                f"Resolving members of group '{principal.id}' (role: {role_name})"
+            )
+            for group_member in members_by_group.get(principal.id, []):
                 record(group_member.display_name, role_name)
+        elif principal is not None:
+            record(principal.display_name, role_name)
         else:
-            record(assignment.principal.display_name, role_name)
+            # expand=principal yields null for principals Graph no longer has.
+            # Record the id so the assignment stays visible in the audit.
+            logger.warning(
+                f"Assignment of role '{role_name}' has no resolvable principal "
+                f"(principalId: {getattr(assignment, 'principal_id', None)})"
+            )
+            record(str(getattr(assignment, "principal_id", None) or "unbekannt"), role_name)
 
     ct = convert_to_common_table(assignment_dict)
     return ct
